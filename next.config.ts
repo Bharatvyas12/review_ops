@@ -24,6 +24,13 @@ const contentSecurityPolicy = [
   "object-src 'none'",
 ].join("; ");
 
+function resolveBackendUrl(): string | null {
+  const raw = process.env.BACKEND_URL?.trim();
+  if (!raw) return null;
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  return withScheme.replace(/\/+$/, "");
+}
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -37,6 +44,25 @@ const nextConfig: NextConfig = {
   // rendered from short-lived signed URLs, so the optimizer cannot be used on them.
   images: {
     remotePatterns: [{ protocol: "https", hostname: "**.supabase.co" }],
+  },
+  async rewrites() {
+    // When deployed as frontend on Vercel with BACKEND_URL pointing at Render,
+    // beforeFiles intercepts /api/* before Next's own local API routes and proxies
+    // them same-origin to Render (preserving HttpOnly cookies and CSP).
+    const backendUrl = resolveBackendUrl();
+    if (!backendUrl) {
+      return { beforeFiles: [], afterFiles: [], fallback: [] };
+    }
+    return {
+      beforeFiles: [
+        {
+          source: "/api/:path*",
+          destination: `${backendUrl}/api/:path*`,
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
   },
   async headers() {
     return [

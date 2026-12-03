@@ -18,6 +18,7 @@
     "db:push": "supabase db push",
     "db:bundle": "node scripts/bundle-migrations.mjs",
     "admin:create": "node --env-file-if-exists=.env.local scripts/create-admin.mjs",
+    "admin:reset": "node --env-file-if-exists=.env.local scripts/reset-admin.mjs",
     "seed:demo": "node --env-file-if-exists=.env.local scripts/seed-demo.mjs",
     "demo:cleanup": "node --env-file-if-exists=.env.local scripts/cleanup-demo.mjs",
     "doctor": "node --env-file-if-exists=.env.local scripts/doctor.mjs",
