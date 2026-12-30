@@ -44,7 +44,7 @@ export async function POST(request: Request): Promise<Response> {
       redis: redisConfig(),
     });
 
-    const supabase = await createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient("admin");
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
     if (error || !data.user) {

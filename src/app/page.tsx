@@ -8,10 +8,9 @@ export const dynamic = "force-dynamic";
 export default async function RootPage() {
   if (!isSupabaseConfigured) redirect("/app/login?setup=1");
 
-  const session = await getSessionUser();
+  const adminSession = await getSessionUser("admin");
+  if (isAdminProfile(adminSession?.profile)) redirect("/admin");
 
-  // Staff go to the console; everyone else belongs in the tracking app. A
-  // signed-out visitor lands on the user sign-in, which is the larger audience.
-  if (isAdminProfile(session?.profile)) redirect("/admin");
-  redirect(session ? "/app" : "/app/login");
+  const userSession = await getSessionUser("user");
+  redirect(userSession ? "/app" : "/app/login");
 }

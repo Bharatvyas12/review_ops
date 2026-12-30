@@ -5,6 +5,7 @@ import {
   createServerSupabaseClient,
   getVerifiedClaims,
   type ServerSupabaseClient,
+  type SessionScope,
 } from "@/lib/supabase/server";
 import { ApiError, forbidden, unauthorized } from "@/lib/http";
 import type { ProfileRow } from "@/lib/types";
@@ -34,13 +35,16 @@ export type AdminSession = {
  * Wrapped in React's cache() so a layout and its page share one resolution
  * instead of each paying for it separately.
  */
-export const getSessionUser = cache(async (): Promise<{
-  userId: string;
-  email: string | null;
-  profile: ProfileRow | null;
-  supabase: ServerSupabaseClient;
-} | null> => {
-  const supabase = await createServerSupabaseClient();
+const resolveSessionUser = cache(
+  async (
+    scope: SessionScope,
+  ): Promise<{
+    userId: string;
+    email: string | null;
+    profile: ProfileRow | null;
+    supabase: ServerSupabaseClient;
+  } | null> => {
+    const supabase = await createServerSupabaseClient(scope);
 
   const claims = await getVerifiedClaims(supabase);
   if (!claims) return null;
@@ -61,6 +65,10 @@ export const getSessionUser = cache(async (): Promise<{
   };
 });
 
+export function getSessionUser(scope: SessionScope = "user") {
+  return resolveSessionUser(scope);
+}
+
 export function isAdminProfile(profile: ProfileRow | null | undefined): boolean {
   return profile?.role === "admin";
 }
@@ -73,7 +81,7 @@ export function isAdminProfile(profile: ProfileRow | null | undefined): boolean 
  * re-checks a third time inside the SECURITY DEFINER functions.
  */
 export async function requireAdminSession(): Promise<AdminSession> {
-  const session = await getSessionUser();
+  const session = await getSessionUser("admin");
 
   if (!session) throw unauthorized();
 
@@ -96,7 +104,7 @@ export async function requireAdminSession(): Promise<AdminSession> {
  * never rely on the layout alone for its access decision.
  */
 export async function requireAdminOrRedirect(): Promise<AdminSession> {
-  const session = await getSessionUser();
+  const session = await getSessionUser("admin");
 
   if (!session) redirect("/login");
   if (!isAdminProfile(session.profile)) redirect("/login?denied=1");

@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(): Promise<Response> {
   try {
-    const supabase = await createServerSupabaseClient();
+    const supabase = await createServerSupabaseClient("admin");
     await supabase.auth.signOut();
     return jsonOk({ ok: true, redirectTo: "/login" });
   } catch (error) {

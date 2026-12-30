@@ -13,7 +13,7 @@ export function UserSignOutButton({ className = "" }: { className?: string }) {
   async function signOut() {
     setPending(true);
     try {
-      await apiRequest<{ redirectTo: string }>("/api/auth/logout");
+      await apiRequest<{ redirectTo: string }>("/api/user/auth/logout");
     } catch {
       // The cookie is cleared server-side even if the call reports a failure, so
       // always move the user away from a signed-in screen.

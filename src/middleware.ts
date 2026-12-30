@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { isSupabaseConfigured, publicEnv } from "@/lib/env/public";
-import { getVerifiedClaims } from "@/lib/supabase/server";
+import { getSupabaseCookieOptions, getVerifiedClaims, type SessionScope } from "@/lib/supabase/server";
 
 function resolveBackendOrigin(): URL | null {
   const raw = process.env.BACKEND_URL?.trim();
@@ -127,6 +127,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  if (!isAdminArea && pathname !== "/login" && !isUserArea) {
+    return NextResponse.next();
+  }
+
+  const sessionScope: SessionScope = isAdminArea || pathname === "/login" ? "admin" : "user";
+
   let response = NextResponse.next({ request });
   let sessionCookies: { name: string; value: string; options?: Record<string, unknown> }[] = [];
 
@@ -138,6 +144,7 @@ export async function middleware(request: NextRequest) {
   };
 
   const supabase = createServerClient(publicEnv.supabaseUrl, publicEnv.supabaseAnonKey, {
+    cookieOptions: getSupabaseCookieOptions(sessionScope),
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) => {

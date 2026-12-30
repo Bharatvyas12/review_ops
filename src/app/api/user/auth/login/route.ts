@@ -65,11 +65,9 @@ export async function POST(request: Request): Promise<Response> {
 
     const isAdmin = profile?.role === "admin";
     let redirectTo = "/app";
-    if (isAdmin) {
-      redirectTo = "/admin";
-    } else if (!profile?.email_verified) {
+    if (!isAdmin && !profile?.email_verified) {
       redirectTo = "/app/verify";
-    } else if (!profile?.onboarding_completed) {
+    } else if (!isAdmin && !profile?.onboarding_completed) {
       redirectTo = "/app/onboarding/bank";
     }
 

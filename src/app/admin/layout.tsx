@@ -19,7 +19,7 @@ async function loadCounts(supabase: ServerSupabaseClient): Promise<NavCounts> {
 }
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const session = await getSessionUser();
+  const session = await getSessionUser("admin");
 
   if (!session) redirect("/login");
   if (!isAdminProfile(session.profile)) redirect("/login?denied=1");

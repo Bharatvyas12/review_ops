@@ -2,15 +2,27 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { publicEnv } from "@/lib/env/public";
 
+export type SessionScope = "user" | "admin";
+
+export const ADMIN_AUTH_COOKIE_NAME = "zorshour-admin-auth";
+
+export function getSupabaseCookieOptions(scope: SessionScope): { name: string } | undefined {
+  return scope === "admin" ? { name: ADMIN_AUTH_COOKIE_NAME } : undefined;
+}
+
 /**
  * Request-scoped Supabase client for React Server Components, route handlers
  * and middleware. It carries the *anon* key plus the caller's auth cookies, so
  * every query it makes is filtered by RLS. It is never given the service role.
+ *
+ * Admin and user sessions use distinct cookie names so an operator can keep
+ * /admin and /app open in the same browser without overwriting each other.
  */
-export async function createServerSupabaseClient() {
+export async function createServerSupabaseClient(scope: SessionScope = "user") {
   const cookieStore = await cookies();
 
   return createServerClient(publicEnv.supabaseUrl, publicEnv.supabaseAnonKey, {
+    cookieOptions: getSupabaseCookieOptions(scope),
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll: (cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) => {
