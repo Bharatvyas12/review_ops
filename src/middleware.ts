@@ -3,6 +3,100 @@ import { createServerClient } from "@supabase/ssr";
 import { isSupabaseConfigured, publicEnv } from "@/lib/env/public";
 import { getVerifiedClaims } from "@/lib/supabase/server";
 
+function resolveBackendOrigin(): URL | null {
+  const raw = process.env.BACKEND_URL?.trim();
+  if (!raw) return null;
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    return new URL(withScheme);
+  } catch {
+    return null;
+  }
+}
+
+const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
+  "set-cookie",
+  "content-encoding",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+]);
+
+/**
+ * Forward /api/* requests from the Vercel frontend to Render (BACKEND_URL) with a
+ * fresh Host header and self-loop guards, avoiding CDN rewrite Host clashes.
+ */
+async function maybeProxyApiRequest(request: NextRequest): Promise<NextResponse | null> {
+  const targetOrigin = resolveBackendOrigin();
+  if (!targetOrigin) return null;
+
+  // Prevent proxy loops if BACKEND_URL ever matches the current host or hops back.
+  if (targetOrigin.host.toLowerCase() === request.nextUrl.host.toLowerCase()) {
+    return null;
+  }
+  const hopCount = Number(request.headers.get("x-proxy-hop") ?? "0");
+  if (!Number.isFinite(hopCount) || hopCount >= 2) {
+    return NextResponse.json(
+      { error: "API proxy loop detected. Check BACKEND_URL configuration." },
+      { status: 508 }
+    );
+  }
+
+  const targetUrl = new URL(`${request.nextUrl.pathname}${request.nextUrl.search}`, targetOrigin);
+  const upstreamHeaders = new Headers(request.headers);
+  upstreamHeaders.delete("host");
+  upstreamHeaders.delete("connection");
+  upstreamHeaders.delete("keep-alive");
+  upstreamHeaders.delete("content-length");
+  upstreamHeaders.delete("accept-encoding");
+  upstreamHeaders.set("x-proxy-hop", String(hopCount + 1));
+
+  const method = request.method.toUpperCase();
+  let body: ArrayBuffer | undefined;
+  if (method !== "GET" && method !== "HEAD" && request.body) {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > 0) {
+      body = buffer;
+    }
+  }
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method,
+      headers: upstreamHeaders,
+      body,
+      redirect: "manual",
+    });
+
+    const responseHeaders = new Headers();
+    upstream.headers.forEach((value, key) => {
+      if (!HOP_BY_HOP_RESPONSE_HEADERS.has(key.toLowerCase())) {
+        responseHeaders.append(key, value);
+      }
+    });
+
+    const setCookies =
+      typeof upstream.headers.getSetCookie === "function"
+        ? upstream.headers.getSetCookie()
+        : [];
+    for (const cookie of setCookies) {
+      responseHeaders.append("set-cookie", cookie.replace(/;\s*domain=[^;]+/gi, ""));
+    }
+
+    return new NextResponse(upstream.body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: responseHeaders,
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Backend server is waking up or unreachable. Please wait 20-30 seconds and try again." },
+      { status: 502 }
+    );
+  }
+}
+
 /**
  * Layer 1 of the two-level admin protection: keeps unauthenticated and
  * non-admin users away from /admin/*, and refreshes the Supabase session cookie.
@@ -12,6 +106,10 @@ import { getVerifiedClaims } from "@/lib/supabase/server";
  */
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    const proxied = await maybeProxyApiRequest(request);
+    return proxied ?? NextResponse.next();
+  }
   const isAdminArea = pathname === "/admin" || pathname.startsWith("/admin/");
   const isUserArea = pathname === "/app" || pathname.startsWith("/app/");
   const isUserAuthPage =
@@ -114,9 +212,8 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Everything except API routes (each route enforces its own auth, and Vercel
-    // proxies /api/* directly to Render when BACKEND_URL is set), Next internals,
-    // and static assets.
-    "/((?!api/|_next/static|_next/image|favicon.ico|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    // Everything except Next internals and static assets. API routes bypass the
+    // Supabase gate above and are proxied to BACKEND_URL when configured.
+    "/((?!_next/static|_next/image|favicon.ico|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };
