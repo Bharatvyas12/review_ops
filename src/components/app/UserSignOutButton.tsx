@@ -23,7 +23,7 @@ export function UserSignOutButton({ className = "" }: { className?: string }) {
   }
 
   return (
-    <button type="button" onClick={signOut} disabled={pending} className={`u-btn-ghost ${className}`}>
+    <button type="button" onClick={signOut} disabled={pending} className={`zs-btn-ghost ${className}`}>
       <IconSignOut className="h-4 w-4" />
       {pending ? "Signing out" : "Sign out"}
     </button>

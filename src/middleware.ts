@@ -14,7 +14,10 @@ export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isAdminArea = pathname === "/admin" || pathname.startsWith("/admin/");
   const isUserArea = pathname === "/app" || pathname.startsWith("/app/");
-  const isUserAuthPage = pathname === "/app/login" || pathname === "/app/register";
+  const isUserAuthPage =
+    pathname === "/app/login" ||
+    pathname === "/app/register" ||
+    pathname === "/app/forgot-password";
 
   if (!isSupabaseConfigured) {
     if (isAdminArea) {

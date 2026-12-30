@@ -1,25 +1,15 @@
 import { requireUserSession } from "@/lib/auth";
-import { badRequest, errorResponse, jsonOk, parseJson } from "@/lib/http";
+import { ApiError, badRequest, errorResponse, jsonOk, parseJson } from "@/lib/http";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { serverEnv } from "@/lib/env/server";
 import { bankDetailsSchema } from "@/lib/validation";
 import { encryptAccountNumber, isValidAccountNumber, last4 } from "@/lib/crypto";
 import { mapUserMutationError } from "@/lib/user-errors";
+import { assignZorshorIdAndCompleteOnboarding } from "@/lib/zorshor-id";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-/**
- * Saves payout details.
- *
- * The account number is encrypted here, in the app layer, with the Phase 1
- * crypto library - there is no second implementation of that anywhere. Only the
- * ciphertext and the last four digits ever reach the database, and the response
- * carries the masked projection, never the number the user typed.
- *
- * The audit row is written by user_save_bank_details(), so the change and its
- * record cannot drift apart.
- */
 export async function POST(request: Request): Promise<Response> {
   try {
     const session = await requireUserSession();
@@ -33,6 +23,35 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     const input = await parseJson(request, bankDetailsSchema);
+
+    if (input.completeOnboarding) {
+      if (!session.profile.email_verified) {
+        throw new ApiError(403, "Verify your email OTP first.", "email_unverified");
+      }
+      const holder =
+        typeof input.accountHolderName === "string" ? input.accountHolderName.trim() : "";
+      const ifsc = typeof input.ifscCode === "string" ? input.ifscCode.trim() : "";
+
+      if (holder.length < 2) {
+        throw badRequest("Bank account holder name is required.");
+      }
+      if (!ifsc || !/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(ifsc)) {
+        throw badRequest("Enter a valid 11-character IFSC code (e.g. HDFC0001234).");
+      }
+      if (!input.panNumber) {
+        throw badRequest("PAN card number is required for payout TDS compliance.");
+      }
+      if (!input.accountNumber) {
+        const { data: existingBank } = await session.supabase
+          .from("bank_details")
+          .select("account_number_last4")
+          .eq("user_id", session.userId)
+          .maybeSingle();
+        if (!existingBank?.account_number_last4) {
+          throw badRequest("Bank account number is required.");
+        }
+      }
+    }
 
     let encrypted: string | null = null;
     let last4Digits: string | null = null;
@@ -51,12 +70,29 @@ export async function POST(request: Request): Promise<Response> {
       p_account_number_last4: last4Digits,
       p_ifsc_code: input.ifscCode ?? null,
       p_upi_id: input.upiId ?? null,
+      p_pan_number: input.panNumber ?? null,
     });
 
     if (error) throw mapUserMutationError(error);
 
     const row = Array.isArray(data) ? data[0] : data;
-    return jsonOk({ bankDetails: row ?? null });
+
+    let zorshorId = session.profile.zorshor_id ?? null;
+    let onboardingCompleted = Boolean(session.profile.onboarding_completed);
+
+    if (input.completeOnboarding || (session.profile.email_verified && !onboardingCompleted)) {
+      zorshorId = await assignZorshorIdAndCompleteOnboarding(
+        session.userId,
+        session.profile.full_name,
+      );
+      onboardingCompleted = true;
+    }
+
+    return jsonOk({
+      bankDetails: row ?? null,
+      zorshorId,
+      onboardingCompleted,
+    });
   } catch (error) {
     return errorResponse(error);
   }

@@ -29,10 +29,10 @@ const plexMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Review Ops",
-    template: "%s · Review Ops",
+    default: "ZorShour",
+    template: "%s · ZorShour",
   },
-  description: "Admin console for the review and order tracking platform.",
+  description: "ZorShour creator registration, review operations, and cashback payouts.",
   robots: { index: false, follow: false },
 };
 

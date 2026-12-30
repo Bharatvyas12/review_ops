@@ -5,6 +5,7 @@
 export const publicEnv = {
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
   supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
+  supportEmail: process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "support@zorshour.com",
 } as const;
 
 export const isSupabaseConfigured = Boolean(

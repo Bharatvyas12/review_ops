@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -9,24 +9,16 @@ const RESEND_COOLDOWN_SECONDS = 30;
 
 type SendResult = {
   delivered: boolean;
-  smsConfigured: boolean;
-  maskedPhone: string;
+  emailConfigured: boolean;
+  maskedEmail: string;
   devNotice: string | null;
 };
 
-/**
- * Phone code entry.
- *
- * The code is never stored in this component beyond the single field, never
- * put in a URL, and never written to storage. Failures are shown as the server
- * described them ("that code has expired") rather than as a generic error, so
- * the next action is obvious.
- */
 export function OtpForm({
-  maskedPhone,
+  maskedEmail,
   devConsoleHint = false,
 }: {
-  maskedPhone: string;
+  maskedEmail: string;
   devConsoleHint?: boolean;
 }) {
   const router = useRouter();
@@ -56,8 +48,10 @@ export function OtpForm({
     setPending(true);
 
     try {
-      await apiRequest<{ redirectTo: string }>("/api/user/auth/otp/verify", { body: { code } });
-      router.replace("/app");
+      const result = await apiRequest<{ redirectTo: string }>("/api/user/auth/otp/verify", {
+        body: { code },
+      });
+      router.replace(result.redirectTo || "/app/onboarding/bank");
       router.refresh();
     } catch (caught) {
       setError(
@@ -76,16 +70,14 @@ export function OtpForm({
     try {
       const result = await apiRequest<SendResult>("/api/user/auth/otp/send", { body: {} });
       setCooldown(RESEND_COOLDOWN_SECONDS);
-      setShowDevHint(!result.smsConfigured);
+      setShowDevHint(!result.emailConfigured);
       setNotice(
         result.delivered
-          ? `A new code was sent to ${result.maskedPhone}.`
-          : `A new code was generated for ${result.maskedPhone}.`,
+          ? `A new 6-digit code was sent to ${result.maskedEmail}.`
+          : `A new code was generated for ${result.maskedEmail}.`,
       );
     } catch (caught) {
-      setError(
-        caught instanceof ApiClientError ? caught.message : "Could not send a new code.",
-      );
+      setError(caught instanceof ApiClientError ? caught.message : "Could not send a new code.");
     } finally {
       setSending(false);
     }
@@ -96,14 +88,12 @@ export function OtpForm({
   return (
     <form onSubmit={onSubmit} className="space-y-5" noValidate>
       {showDevHint ? (
-        <div className="flex gap-3 rounded-xl border border-signal-500/25 bg-signal-50 p-3.5 text-[13px] leading-relaxed text-signal-700">
+        <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-[13px] leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            <span className="font-semibold">No SMS provider is configured in this environment.</span>{" "}
-            The code was not texted. In development it is printed in the terminal running{" "}
-            <code className="u-data">npm run dev</code>, prefixed with{" "}
-            <code className="u-data">[sms]</code>. Production refuses to issue a code at all until a
-            provider is set, so this can never ship as a silent bypass.
+            <span className="font-semibold">Dev mode (RESEND_API_KEY not set):</span> Check your
+            terminal running <code className="font-mono">npm run dev</code> for{" "}
+            <code className="font-mono">[email-otp]</code>.
           </p>
         </div>
       ) : null}
@@ -111,7 +101,7 @@ export function OtpForm({
       {error ? (
         <p
           role="alert"
-          className="rounded-xl border border-signal-500/30 bg-signal-50 px-3.5 py-3 text-[13px] font-medium text-signal-700"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-[13px] font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"
         >
           {error}
         </p>
@@ -120,15 +110,15 @@ export function OtpForm({
       {notice ? (
         <p
           role="status"
-          className="rounded-xl border border-done-500/25 bg-done-50 px-3.5 py-3 text-[13px] font-medium text-done-700"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-[13px] font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
         >
           {notice}
         </p>
       ) : null}
 
       <div>
-        <label htmlFor="code" className="u-label">
-          6-digit code sent to {maskedPhone}
+        <label htmlFor="code" className="zs-label">
+          6-digit OTP sent to <span className="font-semibold text-slate-900 dark:text-white">{maskedEmail}</span>
         </label>
         <input
           id="code"
@@ -142,39 +132,39 @@ export function OtpForm({
           disabled={pending}
           value={code}
           onChange={(event) => setCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
-          className="u-input u-data text-center text-[26px] font-semibold tracking-[0.42em]"
+          className="zs-input font-data text-center text-[26px] font-bold tracking-[0.42em]"
           placeholder="••••••"
           aria-describedby="code-help"
         />
-        <p id="code-help" className="mt-1.5 text-[12px] text-ink-500 dark:text-paper-200/50">
-          The code expires five minutes after it is sent.
+        <p id="code-help" className="mt-1.5 text-[12px] text-slate-500 dark:text-slate-400">
+          Check your inbox (and spam folder). Code expires in 5 minutes.
         </p>
       </div>
 
-      <button type="submit" disabled={pending || !ready} className="u-btn-primary w-full">
-        {pending ? (
-          <>
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-            Checking
-          </>
-        ) : (
-          "Verify number"
-        )}
+      <button
+        type="submit"
+        disabled={pending || !ready}
+        className="zs-btn-emerald group w-full justify-between !py-2.5 !pl-5 !pr-2.5"
+      >
+        <span>{pending ? "Verifying OTP..." : "Verify Email & Continue"}</span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:translate-x-0.5 group-hover:scale-105">
+          {pending ? (
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+          ) : (
+            <span aria-hidden="true">→</span>
+          )}
+        </span>
       </button>
 
       <div className="flex items-center justify-between gap-3 pt-1">
-        <p className="text-[13px] text-ink-500 dark:text-paper-200/50">Didn&apos;t get it?</p>
+        <p className="text-[13px] text-slate-500 dark:text-slate-400">Didn&apos;t receive it?</p>
         <button
           type="button"
           onClick={resend}
           disabled={sending || cooldown > 0}
-          className="u-btn-ghost u-data !text-[13px]"
+          className="zs-btn-ghost font-data !text-[13px]"
         >
-          {sending
-            ? "Sending"
-            : cooldown > 0
-              ? `Resend in ${cooldown}s`
-              : "Send a new code"}
+          {sending ? "Sending..." : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend OTP"}
         </button>
       </div>
     </form>

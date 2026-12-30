@@ -157,6 +157,12 @@ export const phoneSchema = z
   )
   .transform((value) => `+91${value.replace(/[^0-9]/g, "").slice(-10)}`);
 
+const handleTransform = (value: unknown) => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const trimmed = value.trim();
+  return trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
+};
+
 export const registerSchema = z.object({
   fullName: z.string().trim().min(2, "Tell us your name.").max(120),
   email: emailSchema,
@@ -167,6 +173,46 @@ export const registerSchema = z.object({
     .string()
     .min(8, "Use at least 8 characters.")
     .max(72, "Passwords can be at most 72 characters."),
+  instagramUsername: z.preprocess(handleTransform, z.string().max(100).nullable().optional()),
+  youtubeUsername: z.preprocess(handleTransform, z.string().max(100).nullable().optional()),
+});
+
+export const userLoginSchema = z
+  .object({
+    identifier: z.string().trim().min(2, "Enter your email or ZorShour ID.").max(254).optional(),
+    email: z.string().trim().max(254).optional(),
+    password: z.string().min(1, "Password is required.").max(256),
+  })
+  .transform((val) => ({
+    identifier: (val.identifier ?? val.email ?? "").trim(),
+    password: val.password,
+  }))
+  .refine((val) => val.identifier.length >= 2, {
+    message: "Enter your email or ZorShour ID.",
+    path: ["identifier"],
+  });
+
+export const forgotPasswordSendSchema = z.object({
+  identifier: z.string().trim().min(2, "Enter your email or ZorShour ID.").max(254),
+});
+
+export const forgotPasswordResetSchema = z.object({
+  identifier: z.string().trim().min(2, "Enter your email or ZorShour ID.").max(254),
+  code: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{6}$/, "Enter the 6-digit code."),
+  newPassword: z
+    .string()
+    .min(8, "Use at least 8 characters.")
+    .max(72, "Passwords can be at most 72 characters."),
+});
+
+export const profileUpdateSchema = z.object({
+  fullName: z.string().trim().min(2, "Tell us your name.").max(120),
+  phone: phoneSchema,
+  instagramUsername: z.preprocess(handleTransform, z.string().max(100).nullable().optional()),
+  youtubeUsername: z.preprocess(handleTransform, z.string().max(100).nullable().optional()),
 });
 
 export const otpVerifySchema = z.object({
@@ -209,6 +255,21 @@ export const reviewProofSchema = z
     "Attach a review screenshot or paste the review link.",
   );
 
+const panPreprocess = (value: unknown) => {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim().toUpperCase().replace(/\s+/g, "");
+  return trimmed === "" ? null : trimmed;
+};
+
+export const panNumberSchema = z.preprocess(
+  panPreprocess,
+  z
+    .string()
+    .regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "Enter a valid 10-character PAN card number (e.g. ABCDE1234F).")
+    .nullable()
+    .optional(),
+);
+
 export const bankDetailsSchema = z.object({
   accountHolderName: optionalText(120),
   // The raw value is normalised first, so "1234 5678 9012" and "123456789012"
@@ -224,18 +285,14 @@ export const bankDetailsSchema = z.object({
     .transform((value) => (value === "" ? null : value)),
   ifscCode: optionalText(20),
   upiId: optionalText(256),
+  panNumber: panNumberSchema,
+  completeOnboarding: z.boolean().optional(),
 });
 
 export const notificationReadSchema = z.object({
   id: uuidSchema.optional(),
   all: z.boolean().optional(),
 });
-
-const handleTransform = (value: unknown) => {
-  if (typeof value !== "string" || !value.trim()) return null;
-  const trimmed = value.trim();
-  return trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
-};
 
 export const socialProfilesSchema = z.object({
   instagramUsername: z.preprocess(handleTransform, z.string().max(100).nullable().optional()),

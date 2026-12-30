@@ -25,6 +25,7 @@ export type PaymentRow = {
     accountNumberLast4: string | null;
     ifscCode: string | null;
     upiId: string | null;
+    panNumber?: string | null;
   } | null;
 };
 
@@ -34,6 +35,7 @@ type RevealedDetails = {
   accountNumberLast4: string | null;
   ifscCode: string | null;
   upiId: string | null;
+  panNumber?: string | null;
   auditedAt: string;
 };
 
@@ -293,6 +295,14 @@ export function PaymentsQueue({ rows }: { rows: PaymentRow[] }) {
                   <dt className="text-slate-500 dark:text-slate-400">UPI</dt>
                   <dd className="text-right font-medium text-slate-900 dark:text-slate-100">
                     {vr.bank.upiId}
+                  </dd>
+                </div>
+              )}
+              {(vr.bank?.panNumber || det?.panNumber) && (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">PAN (TDS)</dt>
+                  <dd className="text-right font-mono font-medium text-slate-900 dark:text-slate-100">
+                    {det?.panNumber ?? vr.bank?.panNumber}
                   </dd>
                 </div>
               )}

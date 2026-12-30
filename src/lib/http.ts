@@ -1,4 +1,4 @@
-import { ZodError, type ZodType } from "zod";
+import { ZodError, type ZodType, type ZodTypeDef } from "zod";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -124,7 +124,10 @@ function logUnhandledError(error: unknown): void {
   console.error("[api] unhandled error", { ...base, message: "[redacted in production]" });
 }
 
-export async function parseJson<T>(request: Request, schema: ZodType<T>): Promise<T> {
+export async function parseJson<T, Input = T>(
+  request: Request,
+  schema: ZodType<T, ZodTypeDef, Input>,
+): Promise<T> {
   let raw: unknown;
   try {
     raw = await request.json();

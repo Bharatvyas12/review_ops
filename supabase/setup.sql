@@ -4,7 +4,7 @@
 -- Paste this whole file into the Supabase SQL editor and run it once.
 -- It is idempotent: re-running it on a partially set-up project is safe.
 --
--- Built from: 0001_init_schema.sql, 0002_rls_and_policies.sql, 0003_functions_triggers.sql, 0004_storage.sql, 0005_bootstrap_admin.sql, 0006_user_panel.sql, 0007_withdraw_claim.sql, 0008_product_details.sql, 0009_remove_order_approval.sql, 0010_daily_slot_release.sql, 0011_brands.sql, 0012_campaigns.sql, 0013_product_brand_campaign.sql
+-- Built from: 0001_init_schema.sql, 0002_rls_and_policies.sql, 0003_functions_triggers.sql, 0004_storage.sql, 0005_bootstrap_admin.sql, 0006_user_panel.sql, 0007_withdraw_claim.sql, 0008_product_details.sql, 0009_remove_order_approval.sql, 0010_daily_slot_release.sql, 0011_brands.sql, 0012_campaigns.sql, 0013_product_brand_campaign.sql, 0014_social_usernames.sql, 0015_asin_validation.sql, 0016_disable_otp_temporarily.sql, 0017_zorshor_onboarding.sql
 -- =============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -1327,10 +1327,8 @@ $$;
 -- -----------------------------------------------------------------------------
 -- assert_verified_user: the user-panel counterpart of assert_admin().
 --
--- TEMPORARY: the phone_verified requirement is bypassed while OTP is disabled
--- in the app (OTP_VERIFICATION_REQUIRED = false in src/lib/auth.ts). The
--- original phone check is kept commented below so re-enabling is a revert.
--- Enforced here in the database, not merely by hiding a button, so a crafted
+-- Requirement: an unverified phone must not be able to claim or submit. This is
+-- enforced here in the database, not merely by hiding a button, so a crafted
 -- RPC call from a client is rejected too.
 -- -----------------------------------------------------------------------------
 create or replace function public.assert_verified_user()
@@ -1347,21 +1345,16 @@ begin
     raise exception 'authentication required'
       using errcode = '42501', hint = 'auth_required';
   end if;
-  -- TEMPORARY: OTP off. Original gate:
-  -- if not exists (select 1 from public.profiles p where p.id = v_user and p.phone_verified) then
-  --   raise exception 'verify your phone number to continue'
-  --     using errcode = '42501', hint = 'phone_unverified';
-  -- end if;
-  if not exists (select 1 from public.profiles p where p.id = v_user) then
-    raise exception 'authentication required'
-      using errcode = '42501', hint = 'auth_required';
+  if not exists (select 1 from public.profiles p where p.id = v_user and p.phone_verified) then
+    raise exception 'verify your phone number to continue'
+      using errcode = '42501', hint = 'phone_unverified';
   end if;
   return v_user;
 end;
 $$;
 
 comment on function public.assert_verified_user() is
-  'TEMPORARY while OTP is disabled: returns auth.uid() for a signed-in user with a profile row.';
+  'Returns auth.uid() for a signed-in user whose phone is verified, else raises.';
 
 -- -----------------------------------------------------------------------------
 -- verify_phone_code: consume an OTP atomically.
@@ -3430,6 +3423,9 @@ begin
   if v_campaign is not null and length(v_campaign) > 120 then
     raise exception 'campaign must be 120 characters or fewer' using errcode = 'P0001';
   end if;
+  if v_asin is not null and v_asin !~ '^[A-Z0-9]{10}$' then
+    raise exception 'asin_code must be exactly 10 letters or digits' using errcode = 'P0001';
+  end if;
   if v_limit is not null and (v_limit < 1 or v_limit > 100000) then
     raise exception 'daily_release_limit must be between 1 and 100000 slots' using errcode = 'P0001';
   end if;
@@ -3483,6 +3479,272 @@ $$;
 
 drop function if exists public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int);
 drop function if exists public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid);
+
+create or replace function public.admin_update_product(
+  p_product_id uuid,
+  p_name text default null,
+  p_brand text default null,
+  p_description text default null,
+  p_image_url text default null,
+  p_total_slots int default null,
+  p_cashback_amount numeric default null,
+  p_status text default null,
+  p_product_link text default null,
+  p_campaign text default null,
+  p_asin_code text default null,
+  p_daily_release_limit int default null,
+  p_brand_id uuid default null,
+  p_campaign_id uuid default null
+)
+returns public.products
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_admin uuid := public.assert_admin();
+  v_before public.products;
+  v_product public.products;
+  v_link text;
+  v_campaign text;
+  v_asin text;
+begin
+  select * into v_before from public.products where id = p_product_id for update;
+  if not found then
+    raise exception 'product not found' using errcode = 'P0002';
+  end if;
+
+  if p_status is not null and p_status not in ('open', 'closed') then
+    raise exception 'invalid product status' using errcode = 'P0001';
+  end if;
+  if p_name is not null and length(btrim(p_name)) = 0 then
+    raise exception 'product name cannot be empty' using errcode = 'P0001';
+  end if;
+  if p_total_slots is not null and (p_total_slots < 1 or p_total_slots > 100000) then
+    raise exception 'total_slots must be between 1 and 100000' using errcode = 'P0001';
+  end if;
+  if p_total_slots is not null and p_total_slots < v_before.slots_filled then
+    raise exception 'total_slots cannot be lower than the % slots already filled', v_before.slots_filled
+      using errcode = 'P0001';
+  end if;
+  if p_cashback_amount is not null and p_cashback_amount < 0 then
+    raise exception 'cashback_amount cannot be negative' using errcode = 'P0001';
+  end if;
+  if p_daily_release_limit is not null
+     and (p_daily_release_limit < 0 or p_daily_release_limit > 100000)
+  then
+    raise exception 'daily_release_limit must be between 1 and 100000 slots, or 0 to remove it'
+      using errcode = 'P0001';
+  end if;
+
+  if p_product_link is not null then
+    v_link := nullif(btrim(p_product_link), '');
+    if v_link is not null and (length(v_link) > 1024 or v_link !~* '^https?://') then
+      raise exception 'product_link must be a full http(s) URL' using errcode = 'P0001';
+    end if;
+  end if;
+
+  if p_campaign is not null then
+    v_campaign := nullif(btrim(p_campaign), '');
+    if v_campaign is not null and length(v_campaign) > 120 then
+      raise exception 'campaign must be 120 characters or fewer' using errcode = 'P0001';
+    end if;
+  end if;
+
+  if p_asin_code is not null then
+    v_asin := upper(nullif(btrim(p_asin_code), ''));
+    if v_asin is not null and v_asin !~ '^[A-Z0-9]{10}$' then
+      raise exception 'asin_code must be exactly 10 letters or digits' using errcode = 'P0001';
+    end if;
+  end if;
+
+  update public.products
+     set name = coalesce(nullif(btrim(coalesce(p_name, '')), ''), name),
+         brand = case when p_brand is null then brand else nullif(btrim(p_brand), '') end,
+         description = case when p_description is null then description else nullif(btrim(p_description), '') end,
+         image_url = case when p_image_url is null then image_url else nullif(btrim(p_image_url), '') end,
+         total_slots = coalesce(p_total_slots, total_slots),
+         released_slots = least(released_slots, coalesce(p_total_slots, total_slots)),
+         cashback_amount = coalesce(p_cashback_amount, cashback_amount),
+         status = coalesce(p_status, status),
+         product_link = case when p_product_link is null then product_link else v_link end,
+         campaign = case when p_campaign is null then campaign else v_campaign end,
+         asin_code = case when p_asin_code is null then asin_code else v_asin end,
+         daily_release_limit = case
+           when p_daily_release_limit is null then daily_release_limit
+           when p_daily_release_limit = 0 then null
+           else p_daily_release_limit
+         end,
+         brand_id = case when p_brand_id is null then brand_id else p_brand_id end,
+         campaign_id = case when p_campaign_id is null then campaign_id else p_campaign_id end
+   where id = p_product_id
+   returning * into v_product;
+
+  insert into public.audit_log (admin_id, action, target_table, target_id, details)
+  values (
+    v_admin,
+    case
+      when p_status = 'closed' and v_before.status <> 'closed' then 'close_product'
+      when p_status = 'open' and v_before.status <> 'open' then 'reopen_product'
+      else 'update_product'
+    end,
+    'products',
+    p_product_id,
+    jsonb_build_object(
+      'before', jsonb_build_object(
+        'name', v_before.name, 'brand', v_before.brand, 'brand_id', v_before.brand_id, 'campaign_id', v_before.campaign_id,
+        'total_slots', v_before.total_slots, 'released_slots', v_before.released_slots,
+        'daily_release_limit', v_before.daily_release_limit,
+        'cashback_amount', v_before.cashback_amount, 'status', v_before.status,
+        'product_link', v_before.product_link, 'campaign', v_before.campaign,
+        'asin_code', v_before.asin_code
+      ),
+      'after', jsonb_build_object(
+        'name', v_product.name, 'brand', v_product.brand, 'brand_id', v_product.brand_id, 'campaign_id', v_product.campaign_id,
+        'total_slots', v_product.total_slots, 'released_slots', v_product.released_slots,
+        'daily_release_limit', v_product.daily_release_limit,
+        'cashback_amount', v_product.cashback_amount, 'status', v_product.status,
+        'product_link', v_product.product_link, 'campaign', v_product.campaign,
+        'asin_code', v_product.asin_code
+      )
+    )
+  );
+
+  return v_product;
+end;
+$$;
+
+revoke all on function public.admin_create_product(text, text, text, text, int, numeric, text, text, text, int, uuid, uuid) from public;
+revoke all on function public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid) from public;
+revoke execute on function public.admin_create_product(text, text, text, text, int, numeric, text, text, text, int, uuid, uuid) from anon;
+revoke execute on function public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid) from anon;
+grant execute on function public.admin_create_product(text, text, text, text, int, numeric, text, text, text, int, uuid, uuid) to authenticated;
+grant execute on function public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid) to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- >>> 0014_social_usernames.sql
+-- ----------------------------------------------------------------------------
+-- =============================================================================
+-- 0014  Social Media Usernames for Profiles.
+--
+-- Adds nullable instagram_username and youtube_username columns to public.profiles.
+-- Both columns store plain handles/usernames (without leading '@' or full URLs).
+-- =============================================================================
+
+alter table public.profiles
+  add column if not exists instagram_username text,
+  add column if not exists youtube_username text;
+
+comment on column public.profiles.instagram_username is 'Instagram handle/username without leading @.';
+comment on column public.profiles.youtube_username   is 'YouTube handle/channel name without leading @.';
+
+
+-- ----------------------------------------------------------------------------
+-- >>> 0015_asin_validation.sql
+-- ----------------------------------------------------------------------------
+-- =============================================================================
+-- 0015  Remove ASIN 10-digit format constraint.
+--
+-- Drops products_asin_code_shape check constraint on public.products and
+-- updates admin_create_product and admin_update_product RPCs to remove the
+-- 10-character regex requirement. ASIN becomes fully optional free-text.
+-- =============================================================================
+
+alter table public.products drop constraint if exists products_asin_code_shape;
+
+create or replace function public.admin_create_product(
+  p_name text,
+  p_brand text default null,
+  p_description text default null,
+  p_image_url text default null,
+  p_total_slots int default 1,
+  p_cashback_amount numeric default null,
+  p_product_link text default null,
+  p_campaign text default null,
+  p_asin_code text default null,
+  p_daily_release_limit int default null,
+  p_brand_id uuid default null,
+  p_campaign_id uuid default null
+)
+returns public.products
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_admin uuid := public.assert_admin();
+  v_product public.products;
+  v_link text := nullif(btrim(coalesce(p_product_link, '')), '');
+  v_campaign text := nullif(btrim(coalesce(p_campaign, '')), '');
+  v_asin text := upper(nullif(btrim(coalesce(p_asin_code, '')), ''));
+  v_limit int := nullif(p_daily_release_limit, 0);
+begin
+  if length(btrim(coalesce(p_name, ''))) = 0 then
+    raise exception 'product name is required' using errcode = 'P0001';
+  end if;
+  if p_total_slots is null or p_total_slots < 1 or p_total_slots > 100000 then
+    raise exception 'total_slots must be between 1 and 100000' using errcode = 'P0001';
+  end if;
+  if p_cashback_amount is not null and p_cashback_amount < 0 then
+    raise exception 'cashback_amount cannot be negative' using errcode = 'P0001';
+  end if;
+  if v_link is not null and (length(v_link) > 1024 or v_link !~* '^https?://') then
+    raise exception 'product_link must be a full http(s) URL' using errcode = 'P0001';
+  end if;
+  if v_campaign is not null and length(v_campaign) > 120 then
+    raise exception 'campaign must be 120 characters or fewer' using errcode = 'P0001';
+  end if;
+  if v_limit is not null and (v_limit < 1 or v_limit > 100000) then
+    raise exception 'daily_release_limit must be between 1 and 100000 slots' using errcode = 'P0001';
+  end if;
+
+  insert into public.products (
+    name, brand, description, image_url, total_slots, cashback_amount, status, created_by,
+    product_link, campaign, asin_code, daily_release_limit, brand_id, campaign_id
+  )
+  values (
+    btrim(p_name),
+    nullif(btrim(coalesce(p_brand, '')), ''),
+    nullif(btrim(coalesce(p_description, '')), ''),
+    nullif(btrim(coalesce(p_image_url, '')), ''),
+    p_total_slots,
+    p_cashback_amount,
+    'open',
+    v_admin,
+    v_link,
+    v_campaign,
+    v_asin,
+    v_limit,
+    p_brand_id,
+    p_campaign_id
+  )
+  returning * into v_product;
+
+  insert into public.audit_log (admin_id, action, target_table, target_id, details)
+  values (
+    v_admin,
+    'create_product',
+    'products',
+    v_product.id,
+    jsonb_build_object(
+      'name', v_product.name,
+      'brand', v_product.brand,
+      'brand_id', v_product.brand_id,
+      'campaign_id', v_product.campaign_id,
+      'total_slots', v_product.total_slots,
+      'released_slots', v_product.released_slots,
+      'daily_release_limit', v_product.daily_release_limit,
+      'cashback_amount', v_product.cashback_amount,
+      'product_link', v_product.product_link,
+      'campaign', v_product.campaign,
+      'asin_code', v_product.asin_code
+    )
+  );
+
+  return v_product;
+end;
+$$;
 
 create or replace function public.admin_update_product(
   p_product_id uuid,
@@ -3615,9 +3877,390 @@ begin
 end;
 $$;
 
-revoke all on function public.admin_create_product(text, text, text, text, int, numeric, text, text, text, int, uuid, uuid) from public;
-revoke all on function public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid) from public;
-revoke execute on function public.admin_create_product(text, text, text, text, int, numeric, text, text, text, int, uuid, uuid) from anon;
-revoke execute on function public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid) from anon;
-grant execute on function public.admin_create_product(text, text, text, text, int, numeric, text, text, text, int, uuid, uuid) to authenticated;
-grant execute on function public.admin_update_product(uuid, text, text, text, text, int, numeric, text, text, text, text, int, uuid, uuid) to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- >>> 0016_disable_otp_temporarily.sql
+-- ----------------------------------------------------------------------------
+-- 0016: TEMPORARY — disable the phone-verification gate for the user panel.
+--
+-- Reverts the phone_verified requirement inside public.assert_verified_user()
+-- so unverified numbers can claim slots and submit proof while OTP is turned
+-- off in the app (see OTP_VERIFICATION_REQUIRED in src/lib/auth.ts).
+--
+-- To re-enable OTP: restore the phone_verified check below (see 0006) and set
+-- OTP_VERIFICATION_REQUIRED back to true. No data is changed here, so flipping
+-- back is safe.
+-- -----------------------------------------------------------------------------
+create or replace function public.assert_verified_user()
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid := auth.uid();
+begin
+  if v_user is null then
+    raise exception 'authentication required'
+      using errcode = '42501', hint = 'auth_required';
+  end if;
+  -- TEMPORARY: phone check bypassed. Original condition was:
+  --   if not exists (select 1 from public.profiles p where p.id = v_user and p.phone_verified) then
+  --     raise exception 'verify your phone number to continue'
+  --       using errcode = '42501', hint = 'phone_unverified';
+  --   end if;
+  if not exists (select 1 from public.profiles p where p.id = v_user) then
+    raise exception 'authentication required'
+      using errcode = '42501', hint = 'auth_required';
+  end if;
+  return v_user;
+end;
+$$;
+
+comment on function public.assert_verified_user() is
+  'TEMPORARY: returns auth.uid() for any signed-in user with a profile row; phone check disabled while OTP is off.';
+
+
+-- ----------------------------------------------------------------------------
+-- >>> 0017_zorshor_onboarding.sql
+-- ----------------------------------------------------------------------------
+-- =============================================================================
+-- 0017  ZorShor Onboarding, Email OTP, ZorShor ID & PAN Card Support.
+--
+-- Adds:
+--   * profiles.zorshor_id (unique memorable member ID, e.g. ZS-RAHUL-482)
+--   * profiles.email_verified & profiles.onboarding_completed
+--   * bank_details.pan_number (for payout TDS compliance)
+--   * public.email_verifications + public.verify_email_otp() (service_role only)
+--   * Updated user_save_bank_details() with optional 6th arg p_pan_number
+--   * Updated prevent_profile_escalation() to lock server-managed onboarding cols
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 1. Profile columns for ZorShor ID & onboarding progress
+-- -----------------------------------------------------------------------------
+alter table public.profiles
+  add column if not exists zorshor_id text,
+  add column if not exists email_verified boolean not null default false,
+  add column if not exists onboarding_completed boolean not null default false;
+
+create unique index if not exists profiles_zorshor_id_upper_idx
+  on public.profiles (upper(zorshor_id))
+  where zorshor_id is not null;
+
+comment on column public.profiles.zorshor_id is
+  'Unique memorable ZorShor member ID (e.g. ZS-RAHUL-482) usable for sign-in.';
+comment on column public.profiles.email_verified is
+  'True once the user completes Email OTP verification.';
+comment on column public.profiles.onboarding_completed is
+  'True once Email OTP and Bank/PAN payout details are completed.';
+
+-- -----------------------------------------------------------------------------
+-- 2. PAN card column on bank_details + column-level grants
+-- -----------------------------------------------------------------------------
+alter table public.bank_details
+  add column if not exists pan_number text;
+
+alter table public.bank_details
+  drop constraint if exists bank_details_pan_format;
+
+alter table public.bank_details
+  add constraint bank_details_pan_format
+    check (pan_number is null or pan_number ~ '^[A-Z]{5}[0-9]{4}[A-Z]$');
+
+comment on column public.bank_details.pan_number is
+  'Indian PAN card number (ABCDE1234F) collected for payout TDS compliance.';
+
+grant select (pan_number) on public.bank_details to authenticated;
+grant insert (pan_number) on public.bank_details to authenticated;
+grant update (pan_number) on public.bank_details to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 3. Protect new server-managed profile fields from client self-escalation
+-- -----------------------------------------------------------------------------
+create or replace function public.prevent_profile_escalation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null or public.is_admin(auth.uid()) then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.role := 'user';
+    new.phone_verified := false;
+    new.email_verified := false;
+    new.onboarding_completed := false;
+    new.zorshor_id := null;
+    return new;
+  end if;
+
+  if new.role is distinct from old.role then
+    raise exception 'only admins may change profiles.role' using errcode = '42501';
+  end if;
+  if new.phone_verified is distinct from old.phone_verified then
+    raise exception 'phone_verified is managed by the server' using errcode = '42501';
+  end if;
+  if new.email_verified is distinct from old.email_verified then
+    raise exception 'email_verified is managed by the server' using errcode = '42501';
+  end if;
+  if new.onboarding_completed is distinct from old.onboarding_completed then
+    raise exception 'onboarding_completed is managed by the server' using errcode = '42501';
+  end if;
+  if new.zorshor_id is distinct from old.zorshor_id then
+    raise exception 'zorshor_id is managed by the server' using errcode = '42501';
+  end if;
+
+  new.id := old.id;
+  return new;
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- 4. Email OTP verifications table (register + reset_password)
+-- -----------------------------------------------------------------------------
+create table if not exists public.email_verifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null
+    constraint email_verifications_user_id_fkey references public.profiles(id) on delete cascade,
+  email text not null,
+  purpose text not null check (purpose in ('register', 'reset_password')),
+  code_hash text not null,
+  attempts int not null default 0,
+  max_attempts int not null default 5,
+  expires_at timestamptz not null,
+  consumed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists email_verifications_user_idx
+  on public.email_verifications (user_id, purpose, created_at desc);
+
+create index if not exists email_verifications_live_idx
+  on public.email_verifications (user_id, purpose)
+  where consumed_at is null;
+
+alter table public.email_verifications enable row level security;
+
+revoke all on public.email_verifications from anon, authenticated;
+grant all on public.email_verifications to service_role;
+
+comment on table public.email_verifications is
+  'One-time email verification & password-reset codes. Hash-only; service_role only.';
+
+-- -----------------------------------------------------------------------------
+-- 5. verify_email_otp: atomic consume + attempt cap + register flag flip
+-- -----------------------------------------------------------------------------
+create or replace function public.verify_email_otp(
+  p_user_id uuid,
+  p_purpose text,
+  p_code_hash text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.email_verifications;
+begin
+  if p_user_id is null
+     or p_purpose not in ('register', 'reset_password')
+     or p_code_hash is null
+     or length(p_code_hash) = 0
+  then
+    return 'invalid';
+  end if;
+
+  select * into v_row
+    from public.email_verifications
+   where user_id = p_user_id
+     and purpose = p_purpose
+     and consumed_at is null
+   order by created_at desc
+   limit 1
+   for update;
+
+  if not found then
+    return 'missing';
+  end if;
+
+  if v_row.expires_at <= now() then
+    update public.email_verifications set consumed_at = now() where id = v_row.id;
+    return 'expired';
+  end if;
+
+  if v_row.attempts >= v_row.max_attempts then
+    update public.email_verifications set consumed_at = now() where id = v_row.id;
+    return 'too_many_attempts';
+  end if;
+
+  update public.email_verifications set attempts = attempts + 1 where id = v_row.id;
+
+  if v_row.code_hash <> p_code_hash then
+    return 'invalid';
+  end if;
+
+  update public.email_verifications set consumed_at = now() where id = v_row.id;
+
+  if p_purpose = 'register' then
+    update public.profiles set email_verified = true where id = p_user_id;
+  end if;
+
+  return 'verified';
+end;
+$$;
+
+revoke all on function public.verify_email_otp(uuid, text, text) from public;
+revoke execute on function public.verify_email_otp(uuid, text, text) from anon, authenticated;
+grant execute on function public.verify_email_otp(uuid, text, text) to service_role;
+
+-- -----------------------------------------------------------------------------
+-- 6. user_save_bank_details: add p_pan_number (default null keeps 5-arg calls valid)
+-- -----------------------------------------------------------------------------
+drop function if exists public.user_save_bank_details(text, text, text, text, text);
+
+create or replace function public.user_save_bank_details(
+  p_account_holder_name text default null,
+  p_account_number_encrypted text default null,
+  p_account_number_last4 text default null,
+  p_ifsc_code text default null,
+  p_upi_id text default null,
+  p_pan_number text default null
+)
+returns table (
+  user_id uuid,
+  account_holder_name text,
+  account_number_last4 text,
+  ifsc_code text,
+  upi_id text,
+  pan_number text,
+  updated_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_prev public.bank_details;
+  v_existed boolean;
+  v_holder text;
+  v_req_enc text;
+  v_req_last4 text;
+  v_ifsc text;
+  v_upi text;
+  v_pan text;
+  v_enc text;
+  v_last4 text;
+  v_changed boolean;
+begin
+  if v_user is null then
+    raise exception 'authentication required' using errcode = '42501', hint = 'auth_required';
+  end if;
+
+  select * into v_prev from public.bank_details b where b.user_id = v_user;
+  v_existed := found;
+
+  v_holder := nullif(btrim(coalesce(p_account_holder_name, '')), '');
+  v_req_enc := nullif(btrim(coalesce(p_account_number_encrypted, '')), '');
+  v_req_last4 := nullif(btrim(coalesce(p_account_number_last4, '')), '');
+  v_ifsc := upper(nullif(btrim(coalesce(p_ifsc_code, '')), ''));
+  v_upi := nullif(btrim(coalesce(p_upi_id, '')), '');
+  v_pan := upper(nullif(btrim(coalesce(p_pan_number, '')), ''));
+
+  v_enc := coalesce(v_req_enc, v_prev.account_number_encrypted);
+  v_last4 := coalesce(v_req_last4, v_prev.account_number_last4);
+  v_ifsc := coalesce(v_ifsc, v_prev.ifsc_code);
+  v_upi := coalesce(v_upi, v_prev.upi_id);
+  v_holder := coalesce(v_holder, v_prev.account_holder_name);
+  v_pan := coalesce(v_pan, v_prev.pan_number);
+
+  if v_enc is null and v_upi is null then
+    raise exception 'provide a bank account or a UPI id'
+      using errcode = 'P0001', hint = 'payout_required';
+  end if;
+
+  if v_req_enc is not null then
+    if v_req_last4 is null or v_req_last4 !~ '^[0-9]{4}$' then
+      raise exception 'the last four digits of the account number are required'
+        using errcode = 'P0001', hint = 'invalid_last4';
+    end if;
+    if length(v_req_enc) > 2048 or v_req_enc !~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' then
+      raise exception 'the account number was not encrypted correctly'
+        using errcode = 'P0001', hint = 'invalid_ciphertext';
+    end if;
+  end if;
+
+  if v_enc is not null and v_ifsc is not null and v_ifsc !~ '^[A-Z]{4}0[A-Z0-9]{6}$' then
+    raise exception 'enter a valid IFSC code' using errcode = 'P0001', hint = 'invalid_ifsc';
+  end if;
+
+  if v_req_enc is not null and (v_ifsc is null or v_ifsc !~ '^[A-Z]{4}0[A-Z0-9]{6}$') then
+    raise exception 'an IFSC code is required with a bank account number'
+      using errcode = 'P0001', hint = 'invalid_ifsc';
+  end if;
+
+  if v_upi is not null
+     and (length(v_upi) > 256 or v_upi !~ '^[A-Za-z0-9._+-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$')
+  then
+    raise exception 'enter a valid UPI id' using errcode = 'P0001', hint = 'invalid_upi';
+  end if;
+
+  if v_pan is not null and v_pan !~ '^[A-Z]{5}[0-9]{4}[A-Z]$' then
+    raise exception 'enter a valid 10-character PAN card number'
+      using errcode = 'P0001', hint = 'invalid_pan';
+  end if;
+
+  if v_holder is not null and length(v_holder) > 120 then
+    raise exception 'the account holder name is too long'
+      using errcode = 'P0001', hint = 'invalid_field';
+  end if;
+
+  v_changed := v_req_enc is not null
+    and (not v_existed or v_req_enc is distinct from v_prev.account_number_encrypted);
+
+  insert into public.bank_details (
+    user_id, account_holder_name, account_number_encrypted, account_number_last4, ifsc_code, upi_id, pan_number
+  )
+  values (v_user, v_holder, v_enc, v_last4, v_ifsc, v_upi, v_pan)
+  on conflict on constraint bank_details_pkey do update
+    set account_holder_name = excluded.account_holder_name,
+        account_number_encrypted = excluded.account_number_encrypted,
+        account_number_last4 = excluded.account_number_last4,
+        ifsc_code = excluded.ifsc_code,
+        upi_id = excluded.upi_id,
+        pan_number = excluded.pan_number,
+        updated_at = now();
+
+  insert into public.audit_log (admin_id, action, target_table, target_id, details)
+  values (
+    v_user,
+    case when v_existed then 'update_bank_details' else 'create_bank_details' end,
+    'bank_details',
+    v_user,
+    jsonb_build_object(
+      'actor_role', 'user',
+      'account_number_changed', v_changed,
+      'account_number_last4', v_last4,
+      'ifsc_code', v_ifsc,
+      'upi_id', v_upi,
+      'pan_present', v_pan is not null,
+      'holder_name', v_holder
+    )
+  );
+
+  return query
+    select b.user_id, b.account_holder_name, b.account_number_last4, b.ifsc_code, b.upi_id, b.pan_number, b.updated_at
+      from public.bank_details b
+     where b.user_id = v_user;
+end;
+$$;
+
+revoke all on function public.user_save_bank_details(text, text, text, text, text, text) from public;
+revoke execute on function public.user_save_bank_details(text, text, text, text, text, text) from anon;
+grant execute on function public.user_save_bank_details(text, text, text, text, text, text) to authenticated;

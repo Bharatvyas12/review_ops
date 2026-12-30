@@ -4,6 +4,7 @@ import { ApiError, errorResponse, jsonOk, parseJson } from "@/lib/http";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { serverEnv } from "@/lib/env/server";
 import { registerSchema } from "@/lib/validation";
+import { issueEmailOtp } from "@/lib/email-otp-service";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -60,24 +61,24 @@ export async function POST(request: Request): Promise<Response> {
       throw new ApiError(500, "We could not create your account. Please try again.", "register_failed");
     }
 
-    // The on_auth_user_created trigger already inserts the profile; this makes
-    // the name and phone explicit rather than depending on metadata plumbing.
-    // TEMPORARY: OTP is disabled, so new accounts are marked verified up front
-    // and no code is issued. Flip back to false + issuePhoneOtp when re-enabling.
     const { error: profileError } = await admin.from("profiles").upsert(
       {
         id: userId,
         full_name: input.fullName,
         phone: input.phone,
+        instagram_username: input.instagramUsername ?? null,
+        youtube_username: input.youtubeUsername ?? null,
         role: "user",
         phone_verified: true,
+        email_verified: false,
+        onboarding_completed: false,
       },
       { onConflict: "id" },
     );
 
     if (profileError) throw profileError;
 
-    // Sign in so the verification step has a session to attach the code to.
+    // Sign in so the verification & bank onboarding steps have a session.
     const supabase = await createServerSupabaseClient();
     const { error: signInError } = await supabase.auth.signInWithPassword({
       email: input.email,
@@ -85,17 +86,28 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     if (signInError) {
-      // The account exists and the password is correct, so this is recoverable
-      // by signing in manually - never pretend it succeeded.
       return jsonOk(
         { ok: true, signedIn: false, redirectTo: "/app/login", otp: null },
         { status: 201 },
       );
     }
 
-    // TEMPORARY: OTP is disabled, so skip the code step entirely. No profile
-    // row is left unverified and the user lands straight in the app.
-    return jsonOk({ ok: true, signedIn: true, redirectTo: "/app", otp: null }, { status: 201 });
+    const otp = await issueEmailOtp(userId, input.email, "register");
+
+    return jsonOk(
+      {
+        ok: true,
+        signedIn: true,
+        redirectTo: "/app/verify",
+        otp: {
+          issued: otp.issued,
+          delivered: otp.delivered,
+          emailConfigured: otp.emailConfigured,
+          maskedEmail: otp.maskedEmail,
+        },
+      },
+      { status: 201 },
+    );
   } catch (error) {
     return errorResponse(error);
   }

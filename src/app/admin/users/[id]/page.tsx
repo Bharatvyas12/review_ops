@@ -26,7 +26,7 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
 
   const { data: profileData, error: profileError } = await supabase
     .from("profiles")
-    .select("id, full_name, phone, phone_verified, role, created_at, instagram_username, youtube_username")
+    .select("id, full_name, phone, phone_verified, email_verified, onboarding_completed, zorshor_id, role, created_at, instagram_username, youtube_username")
     .eq("id", parsedId.data)
     .maybeSingle();
 
@@ -44,7 +44,7 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
       .limit(100),
     supabase
       .from("bank_details")
-      .select("user_id, account_holder_name, account_number_last4, ifsc_code, upi_id, updated_at")
+      .select("user_id, account_holder_name, account_number_last4, ifsc_code, upi_id, pan_number, updated_at")
       .eq("user_id", profile.id)
       .maybeSingle(),
     createAdminSupabaseClient().auth.admin.getUserById(profile.id),
@@ -69,11 +69,18 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
 
       <PageHeader
         title={profile.full_name}
-        description={email ?? `User ${profile.id.slice(0, 8)}…`}
+        description={
+          profile.zorshor_id
+            ? `${profile.zorshor_id} · ${email ?? profile.id.slice(0, 8)}`
+            : (email ?? `User ${profile.id.slice(0, 8)}…`)
+        }
         action={
           <div className="flex flex-wrap gap-2">
-            <Badge tone={profile.phone_verified ? "success" : "neutral"}>
-              {profile.phone_verified ? "Phone verified" : "Phone unverified"}
+            <Badge tone={profile.email_verified ? "success" : "neutral"}>
+              {profile.email_verified ? "Email verified" : "Email unverified"}
+            </Badge>
+            <Badge tone={profile.onboarding_completed ? "success" : "neutral"}>
+              {profile.onboarding_completed ? "KYC complete" : "KYC pending"}
             </Badge>
             <Badge tone="info">{orders.length} orders</Badge>
             <Badge tone="success">{formatCurrency(lifetimePaid)} paid</Badge>
@@ -268,6 +275,14 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
                   </dt>
                   <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
                     {bank.ifsc_code ?? "—"} · {bank.upi_id ?? "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    PAN Card (TDS)
+                  </dt>
+                  <dd className="mt-0.5 font-mono text-slate-800 dark:text-slate-200">
+                    {bank.pan_number ?? "Not provided"}
                   </dd>
                 </div>
               </dl>

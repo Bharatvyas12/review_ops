@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -10,16 +10,14 @@ export type MaskedBankDetails = {
   account_number_last4: string | null;
   ifsc_code: string | null;
   upi_id: string | null;
+  pan_number?: string | null;
 };
 
-/**
- * Payout details.
- *
- * The account number goes up once and never comes back: the server encrypts it
- * and the only thing this screen ever shows afterwards is the last four digits.
- * Blank means "keep what is already stored", so saving a change to the UPI id
- * does not wipe the bank account.
- */
+function maskPan(pan: string | null | undefined): string {
+  if (!pan || pan.length !== 10) return "—";
+  return `${pan.slice(0, 2)}••••${pan.slice(6)}`;
+}
+
 export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null }) {
   const router = useRouter();
   const [saved, setSaved] = useState<MaskedBankDetails | null>(initial);
@@ -27,6 +25,7 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
     accountHolderName: initial?.account_holder_name ?? "",
     accountNumber: "",
     ifscCode: initial?.ifsc_code ?? "",
+    panNumber: initial?.pan_number ?? "",
     upiId: initial?.upi_id ?? "",
   });
   const [error, setError] = useState<string | null>(null);
@@ -50,14 +49,13 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
             accountHolderName: form.accountHolderName || null,
             accountNumber: form.accountNumber || null,
             ifscCode: form.ifscCode || null,
+            panNumber: form.panNumber || null,
             upiId: form.upiId || null,
           },
         },
       );
 
       setSaved(result.bankDetails);
-      // Clearing the number field is the point: the plaintext is gone from the
-      // browser the moment it has been sent.
       setForm((current) => ({ ...current, accountNumber: "" }));
       setJustSaved(true);
       router.refresh();
@@ -71,72 +69,76 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
   }
 
   return (
-    <div className="space-y-5">
-      {saved?.account_number_last4 || saved?.upi_id ? (
-        <div className="u-card overflow-hidden">
-          <div className="flex items-center gap-2.5 border-b border-paper-300/70 bg-paper-100/70 px-4 py-3 dark:border-white/10 dark:bg-white/5">
-            <IconShield className="h-4 w-4 text-done-600" />
-            <p className="font-body text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-600 dark:text-paper-200/70">
-              On file
+    <div className="space-y-4">
+      {saved?.account_number_last4 || saved?.upi_id || saved?.pan_number ? (
+        <div className="zs-card overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-slate-200/80 bg-slate-50/80 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+            <IconShield className="h-4 w-4 text-emerald-600" />
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Verified Payout &amp; KYC on File
             </p>
           </div>
-          <dl className="divide-y divide-paper-300/60 px-4 py-2 dark:divide-white/10">
-            {saved.account_number_last4 ? (
-              <div className="flex items-baseline justify-between gap-4 py-2">
-                <dt className="font-body text-[12px] uppercase tracking-[0.12em] text-ink-500 dark:text-paper-200/50">
-                  Bank account
-                </dt>
-                <dd className="u-data text-[14px] font-semibold text-ink-900 dark:text-paper-50">
-                  •••• {saved.account_number_last4}
-                </dd>
-              </div>
-            ) : null}
-            {saved.ifsc_code ? (
-              <div className="flex items-baseline justify-between gap-4 py-2">
-                <dt className="font-body text-[12px] uppercase tracking-[0.12em] text-ink-500 dark:text-paper-200/50">
-                  IFSC
-                </dt>
-                <dd className="u-data text-[13px] font-medium text-ink-800 dark:text-paper-100">
-                  {saved.ifsc_code}
-                </dd>
-              </div>
-            ) : null}
-            {saved.upi_id ? (
-              <div className="flex items-baseline justify-between gap-4 py-2">
-                <dt className="font-body text-[12px] uppercase tracking-[0.12em] text-ink-500 dark:text-paper-200/50">
-                  UPI
-                </dt>
-                <dd className="u-data text-[13px] font-medium text-ink-800 dark:text-paper-100">
-                  {saved.upi_id}
-                </dd>
-              </div>
-            ) : null}
+          <dl className="grid gap-3 px-5 py-4 sm:grid-cols-4">
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Bank Account
+              </dt>
+              <dd className="mt-0.5 font-data text-sm font-semibold text-slate-900 dark:text-white">
+                {saved.account_number_last4 ? `•••• ${saved.account_number_last4}` : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                IFSC
+              </dt>
+              <dd className="mt-0.5 font-data text-sm font-medium text-slate-800 dark:text-slate-200">
+                {saved.ifsc_code ?? "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                PAN Card
+              </dt>
+              <dd className="mt-0.5 font-data text-sm font-medium text-slate-800 dark:text-slate-200">
+                {maskPan(saved.pan_number)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                UPI ID
+              </dt>
+              <dd className="mt-0.5 truncate font-data text-sm font-medium text-slate-800 dark:text-slate-200">
+                {saved.upi_id ?? "—"}
+              </dd>
+            </div>
           </dl>
         </div>
       ) : null}
 
-      <form onSubmit={onSubmit} className="u-card p-4 sm:p-5">
-        <h2 className="font-display text-[17px] font-semibold tracking-tight text-ink-900 dark:text-paper-50">
-          {saved?.account_number_last4 || saved?.upi_id ? "Change payout details" : "Add payout details"}
+      <form onSubmit={onSubmit} className="zs-bezel">
+        <div className="zs-bezel-core p-5 sm:p-6">
+        <h2 className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+          Bank Account &amp; PAN Details
         </h2>
-        <p className="mt-1 font-body text-[13px] leading-relaxed text-ink-500 dark:text-paper-200/60">
-          Cashback is sent here once a review is approved. A bank account or a UPI id is enough.
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Update your payout bank account, IFSC, or PAN card number. Leave account number blank to
+          keep the saved one.
         </p>
 
         {justSaved ? (
           <p
             role="status"
-            className="mt-4 flex items-center gap-2 rounded-xl border border-done-500/25 bg-done-50 px-3.5 py-3 text-[13px] font-medium text-done-700"
+            className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
           >
             <IconCheck className="h-4 w-4" />
-            Saved. The change is recorded against your account.
+            Payout and PAN details updated.
           </p>
         ) : null}
 
         {error ? (
           <p
             role="alert"
-            className="mt-4 rounded-xl border border-signal-500/30 bg-signal-50 px-3.5 py-3 text-[13px] font-medium text-signal-700"
+            className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"
           >
             {error}
           </p>
@@ -144,8 +146,8 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
 
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label htmlFor="accountHolderName" className="u-label">
-              Account holder name
+            <label htmlFor="accountHolderName" className="zs-label">
+              Account Holder Name
             </label>
             <input
               id="accountHolderName"
@@ -154,14 +156,14 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
               onChange={(event) => update("accountHolderName")(event.target.value)}
               disabled={pending}
               maxLength={120}
-              className="u-input"
-              placeholder="As printed on the bank account"
+              className="zs-input"
+              placeholder="As printed on bank account"
             />
           </div>
 
           <div className="sm:col-span-2">
-            <label htmlFor="accountNumber" className="u-label">
-              Account number
+            <label htmlFor="accountNumber" className="zs-label">
+              Account Number
             </label>
             <input
               id="accountNumber"
@@ -171,33 +173,48 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
               onChange={(event) => update("accountNumber")(event.target.value.replace(/[^0-9]/g, ""))}
               disabled={pending}
               maxLength={34}
-              className="u-input u-data"
+              className="zs-input font-data"
               placeholder={
                 saved?.account_number_last4
-                  ? `Stored: •••• ${saved.account_number_last4} - leave blank to keep`
+                  ? `Stored: •••• ${saved.account_number_last4} (leave blank to keep)`
                   : "6 to 34 digits"
               }
             />
           </div>
 
           <div>
-            <label htmlFor="ifscCode" className="u-label">
-              IFSC
+            <label htmlFor="ifscCode" className="zs-label">
+              IFSC Code
             </label>
             <input
               id="ifscCode"
               value={form.ifscCode}
-              onChange={(event) => update("ifscCode")(event.target.value.toUpperCase())}
+              onChange={(event) => update("ifscCode")(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
               disabled={pending}
-              maxLength={20}
-              className="u-input u-data"
+              maxLength={11}
+              className="zs-input font-data uppercase"
               placeholder="HDFC0001234"
             />
           </div>
 
           <div>
-            <label htmlFor="upiId" className="u-label">
-              UPI id
+            <label htmlFor="panNumber" className="zs-label">
+              PAN Card Number
+            </label>
+            <input
+              id="panNumber"
+              value={form.panNumber}
+              onChange={(event) => update("panNumber")(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+              disabled={pending}
+              maxLength={10}
+              className="zs-input font-data uppercase"
+              placeholder="ABCDE1234F"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="upiId" className="zs-label">
+              UPI ID <span className="text-xs font-normal text-slate-400">(Optional)</span>
             </label>
             <input
               id="upiId"
@@ -205,31 +222,25 @@ export function BankDetailsForm({ initial }: { initial: MaskedBankDetails | null
               onChange={(event) => update("upiId")(event.target.value)}
               disabled={pending}
               maxLength={256}
-              className="u-input u-data !text-[13px]"
+              className="zs-input font-data text-sm"
               placeholder="name@bank"
             />
           </div>
         </div>
 
-        <p className="mt-4 flex gap-2.5 rounded-xl bg-paper-100/80 p-3 font-body text-[12px] leading-relaxed text-ink-600 dark:bg-white/5 dark:text-paper-200/70">
-          <IconShield className="mt-0.5 h-4 w-4 shrink-0 text-done-600" />
+        <p className="mt-4 flex gap-2.5 rounded-xl bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600 dark:bg-slate-950/70 dark:text-slate-300">
+          <IconShield className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           <span>
-            Your account number is encrypted before it is stored and is never shown back to you or
-            to anyone else in this app. Only the payment operator can reveal it to make a transfer,
-            and every reveal is recorded in the audit log.
+            Your bank details are encrypted with AES-256 and used solely for payouts. PAN is
+            required by law for statutory <strong>TDS (Tax Deducted at Source)</strong> deduction
+            and compliance so neither you nor ZorShour face legal/tax issues.
           </span>
         </p>
 
-        <button type="submit" disabled={pending} className="u-btn-primary mt-5 w-full sm:w-auto sm:px-6">
-          {pending ? (
-            <>
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-              Saving
-            </>
-          ) : (
-            "Save payout details"
-          )}
+        <button type="submit" disabled={pending} className="zs-btn-primary mt-5 w-full sm:w-auto sm:px-6">
+          {pending ? "Saving..." : "Save Bank & PAN Details"}
         </button>
+        </div>
       </form>
     </div>
   );

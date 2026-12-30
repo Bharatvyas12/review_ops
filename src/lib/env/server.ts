@@ -95,6 +95,14 @@ export const serverEnv = {
     return optional("SMS_SENDER_ID");
   },
 
+  // ---- Email OTP (Resend) -------------------------------------------------
+  get resendApiKey(): string | null {
+    return optional("RESEND_API_KEY");
+  },
+  get emailFrom(): string {
+    return optional("EMAIL_FROM") ?? "ZorShour <onboarding@resend.dev>";
+  },
+
   get isProduction(): boolean {
     return process.env.NODE_ENV === "production";
   },

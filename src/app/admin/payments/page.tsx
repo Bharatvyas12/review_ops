@@ -33,7 +33,7 @@ export default async function PaymentsPage() {
   const { data: bankRows } = userIds.length
     ? await supabase
         .from("bank_details")
-        .select("user_id, account_holder_name, account_number_last4, ifsc_code, upi_id, updated_at")
+        .select("user_id, account_holder_name, account_number_last4, ifsc_code, upi_id, pan_number, updated_at")
         .in("user_id", userIds)
     : { data: [] as BankDetailsMasked[] };
 
@@ -60,6 +60,7 @@ export default async function PaymentsPage() {
             accountNumberLast4: bank.account_number_last4,
             ifscCode: bank.ifsc_code,
             upiId: bank.upi_id,
+            panNumber: bank.pan_number ?? null,
           }
         : null,
     };

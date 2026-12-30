@@ -73,7 +73,7 @@ export async function POST(
     const { data: bank, error: bankError } = await admin
       .from("bank_details")
       .select(
-        "user_id, account_holder_name, account_number_encrypted, account_number_last4, ifsc_code, upi_id",
+        "user_id, account_holder_name, account_number_encrypted, account_number_last4, ifsc_code, upi_id, pan_number",
       )
       .eq("user_id", order.user_id)
       .maybeSingle();
@@ -97,6 +97,7 @@ export async function POST(
       accountNumberLast4: bank?.account_number_last4 ?? null,
       ifscCode: bank?.ifsc_code ?? null,
       upiId: bank?.upi_id ?? null,
+      panNumber: bank?.pan_number ?? null,
       auditedAt: new Date().toISOString(),
     });
   } catch (error) {

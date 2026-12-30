@@ -17,6 +17,9 @@ export type ProfileRow = {
   full_name: string;
   phone: string | null;
   phone_verified: boolean;
+  email_verified?: boolean;
+  onboarding_completed?: boolean;
+  zorshor_id?: string | null;
   role: UserRole;
   created_at: string;
   instagram_username?: string | null;
@@ -29,6 +32,7 @@ export type BankDetailsRow = {
   account_number_last4: string | null;
   ifsc_code: string | null;
   upi_id: string | null;
+  pan_number?: string | null;
   updated_at: string;
 };
 

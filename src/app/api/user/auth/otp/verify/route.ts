@@ -3,16 +3,12 @@ import { ApiError, errorResponse, jsonOk, parseJson } from "@/lib/http";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { serverEnv } from "@/lib/env/server";
 import { otpVerifySchema } from "@/lib/validation";
-import { verifyPhoneOtp, type OtpVerificationStatus } from "@/lib/otp-service";
+import { verifyEmailOtp, type EmailOtpVerificationStatus } from "@/lib/email-otp-service";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-/**
- * Maps the database's verdict to a response. The code itself is never echoed,
- * and no branch reveals whether a code existed for a different account.
- */
-function failureFor(status: OtpVerificationStatus): ApiError {
+function failureFor(status: EmailOtpVerificationStatus): ApiError {
   switch (status) {
     case "expired":
       return new ApiError(400, "That code has expired. Request a new one.", "otp_expired");
@@ -20,8 +16,6 @@ function failureFor(status: OtpVerificationStatus): ApiError {
       return new ApiError(429, "Too many attempts. Request a new code.", "otp_attempts_exceeded");
     case "missing":
       return new ApiError(400, "Request a new code to continue.", "otp_missing");
-    case "no_phone":
-      return new ApiError(400, "Add a mobile number to your account first.", "phone_missing");
     default:
       return new ApiError(400, "That code is not correct.", "otp_invalid");
   }
@@ -40,11 +34,15 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     const input = await parseJson(request, otpVerifySchema);
-    const status = await verifyPhoneOtp(session.userId, input.code);
+    const status = await verifyEmailOtp(session.userId, "register", input.code);
 
     if (status !== "verified") throw failureFor(status);
 
-    return jsonOk({ ok: true, phoneVerified: true, redirectTo: "/app" });
+    return jsonOk({
+      ok: true,
+      emailVerified: true,
+      redirectTo: session.profile.onboarding_completed ? "/app" : "/app/onboarding/bank",
+    });
   } catch (error) {
     return errorResponse(error);
   }

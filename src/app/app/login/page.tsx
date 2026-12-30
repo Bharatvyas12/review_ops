@@ -1,4 +1,4 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthFrame } from "@/components/app/AuthFrame";
@@ -14,28 +14,31 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function UserLoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; setup?: string }>;
+  searchParams: Promise<{ next?: string; setup?: string; reset?: string }>;
 }) {
   const params = await searchParams;
   const session = await getSessionUser();
 
-  // Middleware already turns signed-in visitors away; repeating it here means
-  // the page is safe on its own too.
-  if (session?.profile) redirect("/app");
+  if (session?.profile) {
+    if (!session.profile.email_verified) redirect("/app/verify");
+    if (!session.profile.onboarding_completed) redirect("/app/onboarding/bank");
+    redirect("/app");
+  }
 
   const nextPath =
     params.next && params.next.startsWith("/app/") ? params.next : undefined;
 
   return (
     <AuthFrame
-      title="Sign in"
-      subtitle="Track your orders, submit proof and get paid."
+      mode="login"
+      title="Welcome back to ZorShour"
+      subtitle="Sign in with your Email ID or your ZorShour Member ID."
       footer={
         <>
-          New here?{" "}
+          New to ZorShour?{" "}
           <Link
             href="/app/register"
-            className="font-semibold text-signal-600 underline-offset-4 hover:underline"
+            className="font-semibold text-blue-600 underline-offset-4 hover:underline dark:text-blue-400"
           >
             Create an account
           </Link>
@@ -43,12 +46,16 @@ export default async function UserLoginPage({
       }
     >
       {!isSupabaseConfigured ? (
-        <p className="mb-5 rounded-xl border border-signal-500/25 bg-signal-50 p-3.5 text-[13px] leading-relaxed text-signal-700">
+        <p className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-[13px] leading-relaxed text-amber-900">
           <span className="font-semibold">Supabase is not configured.</span> {SETUP_HINT}
         </p>
       ) : null}
 
-      <UserLoginForm disabled={!isSupabaseConfigured} nextPath={nextPath} />
+      <UserLoginForm
+        disabled={!isSupabaseConfigured}
+        nextPath={nextPath}
+        passwordResetSuccess={params.reset === "1"}
+      />
     </AuthFrame>
   );
 }

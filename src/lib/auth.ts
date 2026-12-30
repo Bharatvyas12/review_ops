@@ -47,7 +47,9 @@ export const getSessionUser = cache(async (): Promise<{
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("id, full_name, phone, phone_verified, role, created_at")
+    .select(
+      "id, full_name, phone, phone_verified, email_verified, onboarding_completed, zorshor_id, role, created_at, instagram_username, youtube_username",
+    )
     .eq("id", claims.userId)
     .maybeSingle();
 
@@ -204,10 +206,18 @@ export async function requireUserOrRedirect(nextPath?: string): Promise<UserSess
   };
 }
 
-/** For pages that only make sense once the phone is verified. */
+/** For pages that only make sense once Email OTP and Bank/PAN onboarding are done. */
 export async function requireVerifiedUserOrRedirect(nextPath?: string): Promise<UserSession> {
   const session = await requireUserOrRedirect(nextPath);
-  // TEMPORARY: OTP disabled, so never bounce to /app/verify.
-  if (OTP_VERIFICATION_REQUIRED && !isPhoneVerified(session.profile)) redirect("/app/verify");
+  if (session.profile.role === "admin") return session;
+  if (!session.profile.email_verified) redirect("/app/verify");
+  if (!session.profile.onboarding_completed) redirect("/app/onboarding/bank");
+  return session;
+}
+
+export async function requireEmailVerifiedOnlyOrRedirect(nextPath?: string): Promise<UserSession> {
+  const session = await requireUserOrRedirect(nextPath);
+  if (session.profile.role === "admin") return session;
+  if (!session.profile.email_verified) redirect("/app/verify");
   return session;
 }

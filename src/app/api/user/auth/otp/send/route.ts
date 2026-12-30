@@ -2,12 +2,12 @@ import { requireUserSession } from "@/lib/auth";
 import { ApiError, errorResponse, jsonOk } from "@/lib/http";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { serverEnv } from "@/lib/env/server";
-import { issuePhoneOtp } from "@/lib/otp-service";
+import { issueEmailOtp } from "@/lib/email-otp-service";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-/** Sends (or re-sends) the phone code for the signed-in user. */
+/** Sends (or re-sends) the Email OTP code for the signed-in user. */
 export async function POST(request: Request): Promise<Response> {
   try {
     const session = await requireUserSession();
@@ -19,42 +19,36 @@ export async function POST(request: Request): Promise<Response> {
       redis: serverEnv.rateLimitRedis,
     });
 
-    // Per account, so one user cannot be used as an SMS pump.
     await enforceRateLimit(request, {
       bucket: "otp-send:user",
-      limit: 3,
+      limit: 4,
       windowMs: 15 * 60_000,
       identifier: session.userId,
       redis: serverEnv.rateLimitRedis,
     });
 
-    const phone = session.profile.phone;
-    if (!phone) {
-      throw new ApiError(400, "Add a mobile number to your account first.", "phone_missing");
+    const email = session.email;
+    if (!email) {
+      throw new ApiError(400, "No email address found on your account.", "email_missing");
     }
 
-    const result = await issuePhoneOtp(session.userId, phone);
+    const result = await issueEmailOtp(session.userId, email, "register");
 
-    // In production an unconfigured provider is a hard error: refusing loudly
-    // here is what stops a missing credential from silently disabling the
-    // verification requirement.
     if (!result.issued) {
       throw new ApiError(
         503,
-        "Phone verification is temporarily unavailable. Please try again later.",
-        "sms_not_configured",
+        "Email verification is temporarily unavailable. Please configure RESEND_API_KEY.",
+        "email_not_configured",
       );
     }
 
     return jsonOk({
       ok: true,
       delivered: result.delivered,
-      smsConfigured: result.smsConfigured,
-      maskedPhone: result.maskedPhone,
+      emailConfigured: result.emailConfigured,
+      maskedEmail: result.maskedEmail,
       expiresAt: result.expiresAt,
-      // Development only: this flag (never the code) lets the UI explain where
-      // to look. It is absent in production.
-      devNotice: !result.smsConfigured && !serverEnv.isProduction ? "sms_not_configured_dev" : null,
+      devNotice: !result.emailConfigured && !serverEnv.isProduction ? "email_not_configured_dev" : null,
     });
   } catch (error) {
     return errorResponse(error);
