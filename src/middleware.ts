@@ -91,6 +91,16 @@ async function maybeProxyApiRequest(request: NextRequest): Promise<NextResponse 
       }
     }
 
+    const contentType = upstream.headers.get("content-type") ?? "";
+    if (!upstream.ok && !contentType.includes("application/json")) {
+      return NextResponse.json(
+        {
+          error: `Backend returned HTTP ${upstream.status}. Render may still be deploying or waking up — please wait 20–30 seconds and try again.`,
+        },
+        { status: upstream.status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     return new NextResponse(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,
@@ -116,6 +126,10 @@ export async function middleware(request: NextRequest) {
   if (pathname === "/api" || pathname.startsWith("/api/")) {
     const proxied = await maybeProxyApiRequest(request);
     return proxied ?? NextResponse.next();
+  }
+  if (pathname === "/app/admin" || pathname.startsWith("/app/admin/")) {
+    const fixedPath = pathname.slice("/app".length);
+    return NextResponse.redirect(new URL(`${fixedPath}${request.nextUrl.search}`, request.url));
   }
   const isAdminArea = pathname === "/admin" || pathname.startsWith("/admin/");
   const isUserArea = pathname === "/app" || pathname.startsWith("/app/");
