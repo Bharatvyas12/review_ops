@@ -1,12 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { apiRequest } from "@/lib/api-client";
+import { apiRequest, clearBrowserCookies } from "@/lib/api-client";
 import { IconSignOut } from "@/components/ui/icons";
 
 export function SignOutButton() {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
 
   async function signOut() {
@@ -14,10 +12,10 @@ export function SignOutButton() {
     try {
       await apiRequest<{ redirectTo: string }>("/api/auth/logout");
     } catch {
-      // Even if the call fails, send the user to the login screen.
+      // Fallback: clear client-accessible admin cookies and perform hard reload.
     }
-    router.replace("/login");
-    router.refresh();
+    clearBrowserCookies(["zorshour-admin-auth", "zorshour-admin-auth.", "zorshour-admin-auth-"]);
+    window.location.assign("/login");
   }
 
   return (

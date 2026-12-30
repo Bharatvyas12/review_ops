@@ -1,5 +1,6 @@
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { errorResponse, jsonOk } from "@/lib/http";
+import { NextResponse } from "next/server";
+import { clearSessionCookies, createServerSupabaseClient } from "@/lib/supabase/server";
+import { errorResponse } from "@/lib/http";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -7,8 +8,14 @@ export const dynamic = "force-dynamic";
 export async function POST(): Promise<Response> {
   try {
     const supabase = await createServerSupabaseClient("admin");
-    await supabase.auth.signOut();
-    return jsonOk({ ok: true, redirectTo: "/login" });
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+
+    const response = NextResponse.json(
+      { ok: true, redirectTo: "/login" },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+    await clearSessionCookies(response, "admin");
+    return response;
   } catch (error) {
     return errorResponse(error);
   }

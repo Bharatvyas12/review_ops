@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { publicEnv } from "@/lib/env/public";
@@ -8,6 +9,36 @@ export const ADMIN_AUTH_COOKIE_NAME = "zorshour-admin-auth";
 
 export function getSupabaseCookieOptions(scope: SessionScope): { name: string } | undefined {
   return scope === "admin" ? { name: ADMIN_AUTH_COOKIE_NAME } : undefined;
+}
+
+export function isScopedAuthCookie(cookieName: string, scope: SessionScope): boolean {
+  if (scope === "admin") {
+    return (
+      cookieName === ADMIN_AUTH_COOKIE_NAME ||
+      cookieName.startsWith(`${ADMIN_AUTH_COOKIE_NAME}.`) ||
+      cookieName.startsWith(`${ADMIN_AUTH_COOKIE_NAME}-`)
+    );
+  }
+  return cookieName.startsWith("sb-");
+}
+
+/** Explicitly expires all session cookies for the given scope on a response. */
+export async function clearSessionCookies(
+  response: NextResponse,
+  scope: SessionScope,
+): Promise<void> {
+  const cookieStore = await cookies();
+  for (const { name } of cookieStore.getAll()) {
+    if (isScopedAuthCookie(name, scope)) {
+      response.cookies.set(name, "", {
+        path: "/",
+        maxAge: 0,
+        expires: new Date(0),
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+      });
+    }
+  }
 }
 
 /**

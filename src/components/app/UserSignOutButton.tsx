@@ -1,13 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { apiRequest } from "@/lib/api-client";
+import { apiRequest, clearBrowserCookies } from "@/lib/api-client";
 import { IconSignOut } from "@/components/ui/icons";
 
-/** Signs out through the shared endpoint, then returns to the user sign-in. */
+/** Signs out the user session without affecting any open admin session. */
 export function UserSignOutButton({ className = "" }: { className?: string }) {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
 
   async function signOut() {
@@ -15,11 +13,10 @@ export function UserSignOutButton({ className = "" }: { className?: string }) {
     try {
       await apiRequest<{ redirectTo: string }>("/api/user/auth/logout");
     } catch {
-      // The cookie is cleared server-side even if the call reports a failure, so
-      // always move the user away from a signed-in screen.
+      // Fallback: clear client-accessible cookies below and perform hard reload.
     }
-    router.replace("/app/login");
-    router.refresh();
+    clearBrowserCookies(["sb-"]);
+    window.location.assign("/app/login");
   }
 
   return (

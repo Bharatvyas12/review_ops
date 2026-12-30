@@ -80,8 +80,15 @@ async function maybeProxyApiRequest(request: NextRequest): Promise<NextResponse 
       typeof upstream.headers.getSetCookie === "function"
         ? upstream.headers.getSetCookie()
         : [];
-    for (const cookie of setCookies) {
-      responseHeaders.append("set-cookie", cookie.replace(/;\s*domain=[^;]+/gi, ""));
+    if (setCookies.length === 0) {
+      const fallbackSetCookie = upstream.headers.get("set-cookie");
+      if (fallbackSetCookie) {
+        responseHeaders.append("set-cookie", fallbackSetCookie.replace(/;\s*domain=[^;]+/gi, ""));
+      }
+    } else {
+      for (const cookie of setCookies) {
+        responseHeaders.append("set-cookie", cookie.replace(/;\s*domain=[^;]+/gi, ""));
+      }
     }
 
     return new NextResponse(upstream.body, {

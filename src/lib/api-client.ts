@@ -76,3 +76,15 @@ export async function uploadFile<T>(
   }
   return payload as T;
 }
+
+/** Expires client-readable cookies matching any exact name or prefix. */
+export function clearBrowserCookies(prefixes: readonly string[]): void {
+  if (typeof document === "undefined") return;
+  for (const part of document.cookie.split(";")) {
+    const name = part.split("=")[0]?.trim();
+    if (!name) continue;
+    if (prefixes.some((prefix) => name === prefix || name.startsWith(prefix))) {
+      document.cookie = `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+    }
+  }
+}
